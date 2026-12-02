@@ -4,11 +4,12 @@
  */
 
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
-import { FileItem, SupportedLanguage, ViewMode } from './types';
+import { DeviceViewport, FileItem, FullscreenMode, SupportedLanguage, ViewMode } from './types';
 import { SAMPLE_PRESETS } from './utils/samples';
 import { detectLanguage } from './utils/language';
 import { decodeSharePayload } from './utils/compression';
 import { exportFilesAsZip, extractZipToFiles } from './utils/zip';
+import { parseUrlViewConfig } from './utils/urlParams';
 import {
   saveWorkspaceToLocal,
   loadWorkspaceFromLocal,
@@ -36,8 +37,36 @@ import {
   Cloud,
 } from 'lucide-react';
 
+function findTargetFile(
+  fileList: FileItem[],
+  preferredFile?: string,
+  fallbackActivePath?: string
+): FileItem | undefined {
+  if (!fileList.length) return undefined;
+  if (preferredFile) {
+    const clean = preferredFile.trim();
+    const lower = clean.toLowerCase();
+    const exact =
+      fileList.find((f) => f.path === clean || f.name === clean) ||
+      fileList.find(
+        (f) =>
+          (f.path || '').toLowerCase() === lower ||
+          f.name.toLowerCase() === lower ||
+          (f.path || '').toLowerCase().endsWith(`/${lower}`)
+      );
+    if (exact) return exact;
+  }
+  if (fallbackActivePath) {
+    const match = fileList.find(
+      (f) => f.path === fallbackActivePath || f.name === fallbackActivePath
+    );
+    if (match) return match;
+  }
+  return fileList[0];
+}
+
 // Coherent initial workspace state resolver
-function getInitialWorkspace(): {
+function getInitialWorkspace(preferredFile?: string): {
   files: FileItem[];
   activeFileId: string;
   sharedInfo: { title: string; createdAt: number; source: 'cloud' | 'hash' } | null;
@@ -54,7 +83,7 @@ function getInitialWorkspace(): {
       size: f.content.length,
       lastModified: shared.createdAt,
     }));
-    const match = mapped.find((f) => f.path === shared.activePath || f.name === shared.activePath);
+    const match = findTargetFile(mapped, preferredFile, shared.activePath);
     return {
       files: mapped,
       activeFileId: match ? match.id : mapped[0].id,
@@ -65,24 +94,32 @@ function getInitialWorkspace(): {
   // 2. Second priority: LocalStorage cached draft (Persistence)
   const localCached = loadWorkspaceFromLocal();
   if (localCached && localCached.files.length > 0) {
+    const preferred = preferredFile
+      ? findTargetFile(localCached.files, preferredFile)
+      : undefined;
     return {
       files: localCached.files,
-      activeFileId: localCached.activeFileId || localCached.files[0]?.id || '',
+      activeFileId: preferred?.id || localCached.activeFileId || localCached.files[0]?.id || '',
       sharedInfo: null,
     };
   }
 
   // 3. Fallback: default preset
   const defaultFiles = SAMPLE_PRESETS[0].files;
+  const preferred = findTargetFile(defaultFiles, preferredFile);
   return {
     files: defaultFiles,
-    activeFileId: defaultFiles[0]?.id || '',
+    activeFileId: preferred?.id || defaultFiles[0]?.id || '',
     sharedInfo: null,
   };
 }
 
 export default function App() {
-  const initialWorkspace = useMemo(() => getInitialWorkspace(), []);
+  const initialUrlConfig = useMemo(() => parseUrlViewConfig(), []);
+  const initialWorkspace = useMemo(
+    () => getInitialWorkspace(initialUrlConfig.file),
+    [initialUrlConfig.file]
+  );
 
   const [files, setFiles] = useState<FileItem[]>(initialWorkspace.files);
   const [activeFileId, setActiveFileId] = useState<string>(initialWorkspace.activeFileId);
@@ -90,7 +127,21 @@ export default function App() {
     initialWorkspace.sharedInfo
   );
 
-  const [viewMode, setViewMode] = useState<ViewMode>('split');
+  // View & URL parameter driven layout states
+  const [viewMode, setViewMode] = useState<ViewMode>(initialUrlConfig.viewMode);
+  const [fullscreenMode, setFullscreenMode] = useState<FullscreenMode>(initialUrlConfig.fullscreenMode);
+  const [device, setDevice] = useState<DeviceViewport>(initialUrlConfig.device);
+  const [showHeader, setShowHeader] = useState<boolean>(initialUrlConfig.showHeader);
+  const [showSidebar, setShowSidebar] = useState<boolean>(initialUrlConfig.showSidebar);
+  const [showBanner, setShowBanner] = useState<boolean>(initialUrlConfig.showBanner);
+  const [readOnly, setReadOnly] = useState<boolean>(initialUrlConfig.readOnly);
+  const [allowEscExit, setAllowEscExit] = useState<boolean>(initialUrlConfig.allowEscExit);
+  const [showFooter, setShowFooter] = useState<boolean>(initialUrlConfig.showFooter);
+  const [urlTheme, setUrlTheme] = useState<'dark' | 'light' | undefined>(initialUrlConfig.theme);
+  const [urlTab, setUrlTab] = useState<'preview' | 'console' | undefined>(initialUrlConfig.tab);
+  const [urlShowToc, setUrlShowToc] = useState<boolean | undefined>(initialUrlConfig.showToc);
+  const [urlWordWrap, setUrlWordWrap] = useState<boolean | undefined>(initialUrlConfig.wordWrap);
+
   const [isDragOver, setIsDragOver] = useState(false);
   const [cacheStatusText, setCacheStatusText] = useState('本地已缓存');
   const [isSavingToCloud, setIsSavingToCloud] = useState(false);
@@ -99,8 +150,7 @@ export default function App() {
   // Project identity (single version per project)
   const [currentProjectId, setCurrentProjectId] = useState<string | null>(() => getUrlSnippetId());
   const [projectTitle, setProjectTitle] = useState<string>(() => {
-    const initial = getInitialWorkspace();
-    return initial.sharedInfo?.title || '我的代码工程';
+    return initialWorkspace.sharedInfo?.title || '我的代码工程';
   });
 
   // Modals
@@ -114,27 +164,55 @@ export default function App() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const folderInputRef = useRef<HTMLInputElement>(null);
   const autoSaveTimerRef = useRef<number | null>(null);
+  const lastLoadedSnippetIdRef = useRef<string | null>(null);
+  const skipNextHashChangeRef = useRef<boolean>(false);
 
   const showNotification = useCallback((msg: string) => {
     setToastMsg(msg);
     setTimeout(() => setToastMsg(null), 3500);
   }, []);
 
-  // Dedicated loader for URL share payloads and Cloudflare snippet IDs
-  const loadFromUrl = useCallback(async () => {
+  // Apply URL view configuration dynamically
+  const applyUrlViewConfig = useCallback((config: ReturnType<typeof parseUrlViewConfig>) => {
+    setViewMode(config.viewMode);
+    setFullscreenMode(config.fullscreenMode);
+    setDevice(config.device);
+    setShowHeader(config.showHeader);
+    setShowSidebar(config.showSidebar);
+    setShowBanner(config.showBanner);
+    setReadOnly(config.readOnly);
+    setAllowEscExit(config.allowEscExit);
+    setShowFooter(config.showFooter);
+    setUrlTheme(config.theme);
+    setUrlTab(config.tab);
+    setUrlShowToc(config.showToc);
+    setUrlWordWrap(config.wordWrap);
+  }, []);
+
+  // Dedicated loader for URL share payloads, Cloudflare snippet IDs, and view params
+  const loadFromUrl = useCallback(async (forceFetchSnippet = false) => {
+    const urlConfig = parseUrlViewConfig();
+    applyUrlViewConfig(urlConfig);
+    const isPureMode = urlConfig.fullscreenMode === 'pure';
+
     // 1. Try Cloudflare Database snippet (#id=cp_xxx, ?id=cp_xxx)
     const snippetId = getUrlSnippetId();
-    if (snippetId) {
-      showNotification(`正在从 Cloudflare 数据库载入项目 (ID: ${snippetId})...`);
+    if (snippetId && (forceFetchSnippet || lastLoadedSnippetIdRef.current !== snippetId)) {
+      lastLoadedSnippetIdRef.current = snippetId;
+      if (!isPureMode) {
+        showNotification(`正在从 Cloudflare 数据库载入项目 (ID: ${snippetId})...`);
+      }
       const data = await loadSnippetFromCloud(snippetId);
       if (data && data.files.length > 0) {
         setFiles(data.files);
-        const match = data.files.find((f) => f.path === data.activePath || f.name === data.activePath);
+        const match = findTargetFile(data.files, urlConfig.file, data.activePath);
         setActiveFileId(match ? match.id : data.files[0].id);
         setCurrentProjectId(snippetId);
         setProjectTitle(data.title || '代码工程');
         setSharedInfo({ title: data.title, createdAt: data.createdAt, source: 'cloud' });
-        showNotification(`已成功载入云端项目: ${data.title} (ID: ${snippetId})`);
+        if (!isPureMode) {
+          showNotification(`已成功载入云端项目: ${data.title} (ID: ${snippetId})`);
+        }
         return true;
       } else {
         showNotification(`提示：未在云端数据库检索到项目 ID: ${snippetId}（请确认已在 Cloudflare Pages 绑定 D1）`);
@@ -155,26 +233,43 @@ export default function App() {
         lastModified: shared.createdAt,
       }));
       setFiles(mappedFiles);
-      const match = mappedFiles.find((f) => f.path === shared.activePath || f.name === shared.activePath);
+      const match = findTargetFile(mappedFiles, urlConfig.file, shared.activePath);
       setActiveFileId(match ? match.id : mappedFiles[0].id);
       setProjectTitle(shared.title || '代码工程');
       setSharedInfo({ title: shared.title, createdAt: shared.createdAt, source: 'hash' });
-      showNotification(`已载入工程: ${shared.title}`);
+      if (!isPureMode) {
+        showNotification(`已载入工程: ${shared.title}`);
+      }
       return true;
     }
 
+    // 3. If URL specifies a file in current workspace, switch to it
+    if (urlConfig.file) {
+      setFiles((currentFiles) => {
+        const match = findTargetFile(currentFiles, urlConfig.file);
+        if (match) {
+          setActiveFileId(match.id);
+        }
+        return currentFiles;
+      });
+    }
+
     return false;
-  }, [showNotification]);
+  }, [applyUrlViewConfig, showNotification]);
 
   // Handle URL change dynamically without page reload
   useEffect(() => {
     const snippetId = getUrlSnippetId();
     if (snippetId) {
-      loadFromUrl();
+      loadFromUrl(true);
     }
 
     const handleUrlChange = () => {
-      loadFromUrl();
+      if (skipNextHashChangeRef.current) {
+        skipNextHashChangeRef.current = false;
+        return;
+      }
+      loadFromUrl(false);
     };
 
     window.addEventListener('hashchange', handleUrlChange);
@@ -225,8 +320,10 @@ export default function App() {
     try {
       const res = await saveSnippetToCloud(name, files, activeFile, targetId);
       if (res.success && res.id) {
+        lastLoadedSnippetIdRef.current = res.id;
         setCurrentProjectId(res.id);
         setProjectTitle(name);
+        skipNextHashChangeRef.current = true;
         window.location.hash = `#id=${res.id}`;
         showNotification(
           targetId
@@ -482,29 +579,31 @@ export default function App() {
         }}
       />
 
-      {/* Top Navbar */}
-      <Navbar
-        viewMode={viewMode}
-        onChangeViewMode={setViewMode}
-        onOpenShareModal={() => setShowShareModal(true)}
-        onOpenVsCodeModal={() => setShowVsCodeModal(true)}
-        onOpenDeployGuide={() => setShowDeployGuide(true)}
-        onOpenDatabaseModal={() => setShowDatabaseModal(true)}
-        onSelectSamplePreset={handleSelectPreset}
-        onTriggerFileUpload={() => fileInputRef.current?.click()}
-        onTriggerFolderUpload={() => folderInputRef.current?.click()}
-        onNewEmptySnippet={handleNewSnippet}
-        onExportZip={() => exportFilesAsZip(files)}
-        fileCount={files.length}
-        isSavingToCloud={isSavingToCloud}
-        cacheStatusText={cacheStatusText}
-        onQuickCloudSave={handleQuickCloudSave}
-        projectTitle={projectTitle}
-        currentProjectId={currentProjectId}
-      />
+      {/* Top Navbar (hidden if header=0) */}
+      {showHeader && (
+        <Navbar
+          viewMode={viewMode}
+          onChangeViewMode={setViewMode}
+          onOpenShareModal={() => setShowShareModal(true)}
+          onOpenVsCodeModal={() => setShowVsCodeModal(true)}
+          onOpenDeployGuide={() => setShowDeployGuide(true)}
+          onOpenDatabaseModal={() => setShowDatabaseModal(true)}
+          onSelectSamplePreset={handleSelectPreset}
+          onTriggerFileUpload={() => fileInputRef.current?.click()}
+          onTriggerFolderUpload={() => folderInputRef.current?.click()}
+          onNewEmptySnippet={handleNewSnippet}
+          onExportZip={() => exportFilesAsZip(files)}
+          fileCount={files.length}
+          isSavingToCloud={isSavingToCloud}
+          cacheStatusText={cacheStatusText}
+          onQuickCloudSave={handleQuickCloudSave}
+          projectTitle={projectTitle}
+          currentProjectId={currentProjectId}
+        />
+      )}
 
-      {/* Shared Snippet Kicker Banner */}
-      {sharedInfo && (
+      {/* Shared Snippet Kicker Banner (hidden in pure/fullscreen or banner=0) */}
+      {sharedInfo && showBanner && fullscreenMode === 'none' && (
         <div className="bg-orange-950/70 border-b border-orange-800/60 px-6 py-2 flex items-center justify-between text-xs text-orange-200">
           <div className="flex items-center gap-2">
             <LinkIcon className="w-3.5 h-3.5 text-orange-400 shrink-0" />
@@ -529,17 +628,19 @@ export default function App() {
 
       {/* Main Workspace Frame */}
       <div className="flex-1 flex overflow-hidden relative">
-        {/* Left Sidebar: File Tree */}
-        <FileTree
-          files={files}
-          activeFileId={activeFileId}
-          onSelectFile={setActiveFileId}
-          onAddFile={handleAddFile}
-          onDeleteFile={handleDeleteFile}
-          onRenameFile={handleRenameFile}
-          onTriggerUpload={() => fileInputRef.current?.click()}
-          onTriggerFolderUpload={() => folderInputRef.current?.click()}
-        />
+        {/* Left Sidebar: File Tree (hidden if sidebar=0) */}
+        {showSidebar && (
+          <FileTree
+            files={files}
+            activeFileId={activeFileId}
+            onSelectFile={setActiveFileId}
+            onAddFile={handleAddFile}
+            onDeleteFile={handleDeleteFile}
+            onRenameFile={handleRenameFile}
+            onTriggerUpload={() => fileInputRef.current?.click()}
+            onTriggerFolderUpload={() => folderInputRef.current?.click()}
+          />
+        )}
 
         {/* Center / Right Split Area */}
         <div className="flex-1 flex overflow-hidden">
@@ -554,18 +655,29 @@ export default function App() {
                 file={activeFile}
                 onChangeContent={handleContentChange}
                 onChangeLanguage={handleLanguageChange}
+                readOnly={readOnly}
+                initialWordWrap={urlWordWrap}
               />
             </div>
           )}
 
           {/* Live Preview Panel */}
-          {(viewMode === 'split' || viewMode === 'preview') && activeFile && (
+          {(viewMode === 'split' || viewMode === 'preview' || fullscreenMode !== 'none') && activeFile && (
             <div className={`${viewMode === 'split' ? 'w-1/2' : 'w-full'} h-full flex flex-col`}>
               <PreviewPanel
                 currentFile={activeFile}
                 allFiles={files}
                 viewMode={viewMode}
                 onChangeViewMode={setViewMode}
+                fullscreenMode={fullscreenMode}
+                onChangeFullscreenMode={setFullscreenMode}
+                device={device}
+                onChangeDevice={setDevice}
+                allowEscExit={allowEscExit}
+                showFooter={showFooter}
+                initialTheme={urlTheme}
+                initialTab={urlTab}
+                initialShowToc={urlShowToc}
               />
             </div>
           )}
@@ -616,8 +728,10 @@ export default function App() {
           initialTitle={projectTitle}
           currentProjectId={currentProjectId}
           onSavedSnippet={(id, title) => {
+            lastLoadedSnippetIdRef.current = id;
             setCurrentProjectId(id);
             setProjectTitle(title);
+            skipNextHashChangeRef.current = true;
             window.location.hash = `#id=${id}`;
           }}
         />

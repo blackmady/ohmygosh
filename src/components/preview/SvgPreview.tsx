@@ -6,18 +6,32 @@ import { useFloatingFullscreen } from '../../utils/useFloatingFullscreen';
 interface SvgPreviewProps {
   currentFile: FileItem;
   isFullscreen?: boolean;
+  isPureFullscreen?: boolean;
+  allowEscExit?: boolean;
+  showFooter?: boolean;
+  initialTheme?: 'dark' | 'light';
   onExitFullscreen?: () => void;
 }
 
 export const SvgPreview: React.FC<SvgPreviewProps> = ({
   currentFile,
   isFullscreen = false,
+  isPureFullscreen = false,
+  allowEscExit = true,
+  showFooter = true,
+  initialTheme,
   onExitFullscreen = () => {},
 }) => {
   const [zoom, setZoom] = useState(1);
-  const [bgMode, setBgMode] = useState<'checker' | 'dark' | 'light'>('checker');
+  const [bgMode, setBgMode] = useState<'checker' | 'dark' | 'light'>(initialTheme || 'checker');
   const [exporting, setExporting] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
+
+  React.useEffect(() => {
+    if (initialTheme) {
+      setBgMode(initialTheme);
+    }
+  }, [initialTheme]);
 
   const {
     showFloatingBar,
@@ -26,7 +40,10 @@ export const SvgPreview: React.FC<SvgPreviewProps> = ({
     handleTopTriggerLeave,
     handleBarMouseEnter,
     handleBarMouseLeave,
-  } = useFloatingFullscreen(isFullscreen, onExitFullscreen);
+  } = useFloatingFullscreen(isFullscreen, onExitFullscreen, {
+    pureMode: isPureFullscreen,
+    allowEscExit,
+  });
 
   // Parse SVG stats from content
   const svgMeta = useMemo(() => {
@@ -214,8 +231,9 @@ export const SvgPreview: React.FC<SvgPreviewProps> = ({
 
   return (
     <div className="flex flex-col h-full w-full bg-neutral-950 text-neutral-200 relative overflow-hidden">
-      {/* Fullscreen Floating Toolbar System */}
+      {/* Fullscreen Floating Toolbar System (omitted in pure mode) */}
       {isFullscreen ? (
+        isPureFullscreen ? null : (
         <>
           <div
             onMouseEnter={handleTopTriggerEnter}
@@ -253,6 +271,7 @@ export const SvgPreview: React.FC<SvgPreviewProps> = ({
             </div>
           </div>
         </>
+        )
       ) : (
         <div className="flex items-center justify-between px-3 py-1.5 bg-neutral-900 border-b border-neutral-800 text-xs">
           {controlsContent}
@@ -263,7 +282,7 @@ export const SvgPreview: React.FC<SvgPreviewProps> = ({
       <div
         ref={containerRef}
         style={bgStyle}
-        className="flex-1 overflow-auto flex items-center justify-center p-8 transition-colors select-none w-full h-full"
+        className="flex-1 overflow-auto flex items-center justify-center p-8 transition-colors select-text w-full h-full"
       >
         <div
           style={{ transform: `scale(${zoom})`, transformOrigin: 'center center', transition: 'transform 0.15s ease-out' }}
@@ -273,13 +292,15 @@ export const SvgPreview: React.FC<SvgPreviewProps> = ({
       </div>
 
       {/* Info footer */}
-      <div className="px-3 py-1 bg-neutral-900 border-t border-neutral-800 text-[11px] text-neutral-400 flex items-center gap-4 font-mono tabular-nums">
-        <span>viewBox: {svgMeta.viewBox}</span>
-        <span aria-hidden="true" className="text-neutral-700">·</span>
-        <span>SVG 元素节点: {svgMeta.elements}</span>
-        <span aria-hidden="true" className="text-neutral-700">·</span>
-        <span>文件大小: {(currentFile.size / 1024).toFixed(1)} KB</span>
-      </div>
+      {showFooter && (
+        <div className="px-3 py-1 bg-neutral-900 border-t border-neutral-800 text-[11px] text-neutral-400 flex items-center gap-4 font-mono tabular-nums">
+          <span>viewBox: {svgMeta.viewBox}</span>
+          <span aria-hidden="true" className="text-neutral-700">·</span>
+          <span>SVG 元素节点: {svgMeta.elements}</span>
+          <span aria-hidden="true" className="text-neutral-700">·</span>
+          <span>文件大小: {(currentFile.size / 1024).toFixed(1)} KB</span>
+        </div>
+      )}
     </div>
   );
 };

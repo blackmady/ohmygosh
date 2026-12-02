@@ -7,12 +7,18 @@ import { useFloatingFullscreen } from '../../utils/useFloatingFullscreen';
 interface CsvPreviewProps {
   currentFile: FileItem;
   isFullscreen?: boolean;
+  isPureFullscreen?: boolean;
+  allowEscExit?: boolean;
+  showFooter?: boolean;
   onExitFullscreen?: () => void;
 }
 
 export const CsvPreview: React.FC<CsvPreviewProps> = ({
   currentFile,
   isFullscreen = false,
+  isPureFullscreen = false,
+  allowEscExit = true,
+  showFooter = true,
   onExitFullscreen = () => {},
 }) => {
   const [searchTerm, setSearchTerm] = useState('');
@@ -29,7 +35,10 @@ export const CsvPreview: React.FC<CsvPreviewProps> = ({
     handleTopTriggerLeave,
     handleBarMouseEnter,
     handleBarMouseLeave,
-  } = useFloatingFullscreen(isFullscreen, onExitFullscreen);
+  } = useFloatingFullscreen(isFullscreen, onExitFullscreen, {
+    pureMode: isPureFullscreen,
+    allowEscExit,
+  });
 
   // Parse CSV
   const { headers, data } = useMemo(() => {
@@ -209,8 +218,9 @@ export const CsvPreview: React.FC<CsvPreviewProps> = ({
 
   return (
     <div className="flex flex-col h-full w-full bg-neutral-950 text-neutral-200 relative overflow-hidden">
-      {/* Fullscreen Floating Toolbar System */}
+      {/* Fullscreen Floating Toolbar System (omitted in pure mode) */}
       {isFullscreen ? (
+        isPureFullscreen ? null : (
         <>
           <div
             onMouseEnter={handleTopTriggerEnter}
@@ -248,6 +258,7 @@ export const CsvPreview: React.FC<CsvPreviewProps> = ({
             </div>
           </div>
         </>
+        )
       ) : (
         <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 bg-neutral-900 border-b border-neutral-800 text-xs">
           {toolbarContent}
@@ -337,7 +348,7 @@ export const CsvPreview: React.FC<CsvPreviewProps> = ({
       </div>
 
       {/* Table Pagination & Status Bar */}
-      {viewFormat === 'table' && (
+      {viewFormat === 'table' && (showFooter || totalPages > 1) && (
         <div className="flex items-center justify-between px-3 py-2 bg-neutral-900 border-t border-neutral-800 text-xs text-neutral-400 font-mono tabular-nums">
           <div className="flex items-center gap-3">
             <span>总计 {filteredRows.length} 条记录</span>

@@ -7,20 +7,32 @@ interface HtmlPreviewProps {
   currentFile: FileItem;
   allFiles: FileItem[];
   isFullscreen?: boolean;
+  isPureFullscreen?: boolean;
+  allowEscExit?: boolean;
   onExitFullscreen?: () => void;
   deviceSwitcher?: React.ReactNode;
+  initialTab?: 'preview' | 'console';
 }
 
 export const HtmlPreview: React.FC<HtmlPreviewProps> = ({
   currentFile,
   allFiles,
   isFullscreen = false,
+  isPureFullscreen = false,
+  allowEscExit = true,
   onExitFullscreen = () => {},
   deviceSwitcher,
+  initialTab,
 }) => {
   const [key, setKey] = useState(0);
   const [consoleMessages, setConsoleMessages] = useState<ConsoleMessage[]>([]);
-  const [activeTab, setActiveTab] = useState<'preview' | 'console'>('preview');
+  const [activeTab, setActiveTab] = useState<'preview' | 'console'>(initialTab || 'preview');
+
+  useEffect(() => {
+    if (initialTab) {
+      setActiveTab(initialTab);
+    }
+  }, [initialTab]);
 
   const {
     showFloatingBar,
@@ -29,7 +41,10 @@ export const HtmlPreview: React.FC<HtmlPreviewProps> = ({
     handleTopTriggerLeave,
     handleBarMouseEnter,
     handleBarMouseLeave,
-  } = useFloatingFullscreen(isFullscreen, onExitFullscreen);
+  } = useFloatingFullscreen(isFullscreen, onExitFullscreen, {
+    pureMode: isPureFullscreen,
+    allowEscExit,
+  });
 
   const handleReload = () => {
     setKey((prev) => prev + 1);
@@ -140,8 +155,9 @@ export const HtmlPreview: React.FC<HtmlPreviewProps> = ({
 
   return (
     <div className="flex flex-col h-full w-full bg-neutral-950 text-neutral-200 relative overflow-hidden">
-      {/* Fullscreen Floating Toolbar System */}
+      {/* Fullscreen Floating Toolbar System (omitted completely in pure showcase mode) */}
       {isFullscreen ? (
+        isPureFullscreen ? null : (
         <>
           {/* Top Edge Dwell Sensor */}
           <div
@@ -238,6 +254,7 @@ export const HtmlPreview: React.FC<HtmlPreviewProps> = ({
             </div>
           </div>
         </>
+        )
       ) : (
         /* Normal Standard Toolbar (In Document Flow) */
         <div className="flex items-center justify-between px-3 py-1.5 bg-neutral-900 border-b border-neutral-800 text-xs">

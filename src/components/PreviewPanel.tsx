@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { createPortal } from 'react-dom';
-import { FileItem, DeviceViewport, ViewMode } from '../types';
+import { FileItem, DeviceViewport, ViewMode, FullscreenMode } from '../types';
 import { HtmlPreview } from './preview/HtmlPreview';
 import { SvgPreview } from './preview/SvgPreview';
 import { MarkdownPreview } from './preview/MarkdownPreview';
@@ -13,6 +13,7 @@ import {
   Smartphone,
   Maximize2,
   Eye,
+  MonitorPlay,
 } from 'lucide-react';
 
 interface PreviewPanelProps {
@@ -20,28 +21,54 @@ interface PreviewPanelProps {
   allFiles: FileItem[];
   viewMode: ViewMode;
   onChangeViewMode: (mode: ViewMode) => void;
+  fullscreenMode?: FullscreenMode;
+  onChangeFullscreenMode?: (mode: FullscreenMode) => void;
+  device?: DeviceViewport;
+  onChangeDevice?: (device: DeviceViewport) => void;
+  allowEscExit?: boolean;
+  showFooter?: boolean;
+  initialTheme?: 'dark' | 'light';
+  initialTab?: 'preview' | 'console';
+  initialShowToc?: boolean;
 }
 
 export const PreviewPanel: React.FC<PreviewPanelProps> = ({
   currentFile,
   allFiles,
-  viewMode,
-  onChangeViewMode,
+  fullscreenMode: controlledFullscreenMode,
+  onChangeFullscreenMode,
+  device: controlledDevice,
+  onChangeDevice,
+  allowEscExit = true,
+  showFooter,
+  initialTheme,
+  initialTab,
+  initialShowToc,
 }) => {
-  const [device, setDevice] = useState<DeviceViewport>('desktop');
-  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [internalDevice, setInternalDevice] = useState<DeviceViewport>('desktop');
+  const [internalFullscreenMode, setInternalFullscreenMode] = useState<FullscreenMode>('none');
+
+  const device = controlledDevice ?? internalDevice;
+  const setDevice = onChangeDevice ?? setInternalDevice;
+
+  const fullscreenMode = controlledFullscreenMode ?? internalFullscreenMode;
+  const setFullscreenMode = onChangeFullscreenMode ?? setInternalFullscreenMode;
+
+  const isFullscreen = fullscreenMode !== 'none';
+  const isPureFullscreen = fullscreenMode === 'pure';
+  const effectiveShowFooter = showFooter ?? !isPureFullscreen;
 
   // Device width wrapper (used for HTML responsive mode)
   const getDeviceWidth = (isFull: boolean) => {
     if (device === 'mobile') {
       return isFull
-        ? 'max-w-[390px] h-[92vh] shadow-2xl my-auto mx-auto rounded-2xl border border-neutral-700 overflow-hidden'
-        : 'max-w-[390px] shadow-2xl my-4 rounded-xl border border-neutral-700 overflow-hidden';
+        ? 'max-w-[390px] w-full h-[92vh] shadow-2xl my-auto mx-auto rounded-2xl border border-neutral-700 overflow-hidden'
+        : 'max-w-[390px] w-full shadow-2xl my-4 rounded-xl border border-neutral-700 overflow-hidden';
     }
     if (device === 'tablet') {
       return isFull
-        ? 'max-w-[768px] h-[92vh] shadow-2xl my-auto mx-auto rounded-2xl border border-neutral-700 overflow-hidden'
-        : 'max-w-[768px] shadow-2xl my-4 rounded-xl border border-neutral-700 overflow-hidden';
+        ? 'max-w-[768px] w-full h-[92vh] shadow-2xl my-auto mx-auto rounded-2xl border border-neutral-700 overflow-hidden'
+        : 'max-w-[768px] w-full shadow-2xl my-4 rounded-xl border border-neutral-700 overflow-hidden';
     }
     return 'w-full h-full';
   };
@@ -82,7 +109,10 @@ export const PreviewPanel: React.FC<PreviewPanelProps> = ({
     const commonProps = {
       currentFile,
       isFullscreen: isFull,
-      onExitFullscreen: () => setIsFullscreen(false),
+      isPureFullscreen: isFull && isPureFullscreen,
+      allowEscExit,
+      showFooter: effectiveShowFooter,
+      onExitFullscreen: () => setFullscreenMode('none'),
     };
 
     switch (currentFile.language) {
@@ -92,12 +122,19 @@ export const PreviewPanel: React.FC<PreviewPanelProps> = ({
             {...commonProps}
             allFiles={allFiles}
             deviceSwitcher={deviceSwitcher}
+            initialTab={initialTab}
           />
         );
       case 'svg':
-        return <SvgPreview {...commonProps} />;
+        return <SvgPreview {...commonProps} initialTheme={initialTheme} />;
       case 'markdown':
-        return <MarkdownPreview {...commonProps} />;
+        return (
+          <MarkdownPreview
+            {...commonProps}
+            initialTheme={initialTheme}
+            initialShowToc={initialShowToc}
+          />
+        );
       case 'csv':
       case 'tsv':
         return <CsvPreview {...commonProps} />;
@@ -108,11 +145,11 @@ export const PreviewPanel: React.FC<PreviewPanelProps> = ({
     }
   };
 
-  // When Fullscreen: rendered via React Portal directly into document.body
+  // When Fullscreen (standard or pure): rendered via React Portal directly into document.body
   // Completely eliminates DOM nesting, stacking context traps, and outer toolbar redundancy!
   if (isFullscreen && typeof document !== 'undefined') {
     return createPortal(
-      <div className="fixed inset-0 w-screen h-screen z-[9999] bg-neutral-950 text-neutral-100 overflow-hidden flex flex-col">
+      <div className="fixed inset-0 w-screen h-screen z-[9999] bg-neutral-950 text-neutral-100 overflow-hidden flex flex-col select-text">
         <div className={`${getDeviceWidth(true)} flex flex-col transition-all duration-200`}>
           {renderContent(true)}
         </div>
@@ -137,17 +174,26 @@ export const PreviewPanel: React.FC<PreviewPanelProps> = ({
           </span>
         </div>
 
-        {/* Viewport switch & Fullscreen */}
+        {/* Viewport switch & Fullscreen modes */}
         <div className="flex items-center gap-1.5">
           {deviceSwitcher}
 
           <button
-            onClick={() => setIsFullscreen(true)}
-            title="全屏展示 (ESC 退出)"
+            onClick={() => setFullscreenMode('standard')}
+            title="全屏展示 (鼠标移至顶部显示控制条，ESC 退出)"
             className="flex items-center gap-1 px-2 py-1 text-neutral-400 hover:text-white hover:bg-neutral-800 rounded transition-colors text-xs"
           >
             <Maximize2 className="w-3.5 h-3.5" />
             <span>全屏</span>
+          </button>
+
+          <button
+            onClick={() => setFullscreenMode('pure')}
+            title="纯净全屏展示 (鼠标移至顶部也不显示控制条，按 ESC 退出)"
+            className="flex items-center gap-1 px-2 py-1 text-orange-400/90 hover:text-orange-300 hover:bg-orange-500/10 rounded transition-colors text-xs"
+          >
+            <MonitorPlay className="w-3.5 h-3.5" />
+            <span>纯展示</span>
           </button>
         </div>
       </div>

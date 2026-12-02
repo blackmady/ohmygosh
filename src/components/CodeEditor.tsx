@@ -22,15 +22,19 @@ interface CodeEditorProps {
   file: FileItem;
   onChangeContent: (content: string) => void;
   onChangeLanguage: (lang: SupportedLanguage) => void;
+  readOnly?: boolean;
+  initialWordWrap?: boolean;
 }
 
 export const CodeEditor: React.FC<CodeEditorProps> = ({
   file,
   onChangeContent,
   onChangeLanguage,
+  readOnly = false,
+  initialWordWrap,
 }) => {
   const [copied, setCopied] = useState(false);
-  const [wordWrap, setWordWrap] = useState(false);
+  const [wordWrap, setWordWrap] = useState(initialWordWrap ?? false);
   const [fontSize, setFontSize] = useState<number>(13);
   const [isHighlightEnabled, setIsHighlightEnabled] = useState(true);
   const [showSearch, setShowSearch] = useState(false);
@@ -38,6 +42,12 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
   const [replaceQuery, setReplaceQuery] = useState('');
   const [currentMatchIndex, setCurrentMatchIndex] = useState(0);
   const [cursorPos, setCursorPos] = useState({ line: 1, col: 1, selected: 0 });
+
+  useEffect(() => {
+    if (initialWordWrap !== undefined) {
+      setWordWrap(initialWordWrap);
+    }
+  }, [initialWordWrap]);
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
@@ -207,6 +217,21 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
 
   // Advanced keyboard handlers: Tab, Shift+Tab, Smart Enter, Bracket Auto-close
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    // Ctrl+F / Cmd+F shortcut works even in readOnly mode
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
+      e.preventDefault();
+      setShowSearch((prev) => {
+        const next = !prev;
+        if (next) {
+          setTimeout(() => searchInputRef.current?.focus(), 50);
+        }
+        return next;
+      });
+      return;
+    }
+
+    if (readOnly) return;
+
     const textarea = textareaRef.current;
     if (!textarea) return;
     const { selectionStart, selectionEnd, value } = textarea;
@@ -425,8 +450,9 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
 
           <select
             value={file.language}
+            disabled={readOnly}
             onChange={(e) => onChangeLanguage(e.target.value as SupportedLanguage)}
-            className="bg-neutral-800 border border-neutral-700 text-neutral-300 rounded px-2 py-0.5 text-xs focus:outline-none hover:border-neutral-500 transition-colors"
+            className="bg-neutral-800 border border-neutral-700 text-neutral-300 rounded px-2 py-0.5 text-xs focus:outline-none hover:border-neutral-500 transition-colors disabled:opacity-70"
           >
             {LANGUAGE_LIST.map((lang) => (
               <option key={lang.id} value={lang.id}>
@@ -446,7 +472,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
             }`}
           >
             <Sparkles className="w-3 h-3 text-orange-400" />
-            <span>{isHighlightEnabled ? '实时高亮编辑中' : '纯净模式'}</span>
+            <span>{readOnly ? '只读高亮模式' : isHighlightEnabled ? '实时高亮编辑中' : '纯净模式'}</span>
           </button>
         </div>
 
@@ -493,7 +519,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
           </button>
 
           {/* Formatter */}
-          {(file.language === 'json' || file.language === 'html' || file.language === 'svg') && (
+          {!readOnly && (file.language === 'json' || file.language === 'html' || file.language === 'svg') && (
             <button
               onClick={handleFormat}
               title="整理并格式化代码"
@@ -571,31 +597,35 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
             </button>
           </div>
 
-          <div className="flex items-center gap-1">
-            <ArrowRight className="w-3 h-3 text-neutral-500 shrink-0" />
-            <input
-              type="text"
-              placeholder="替换为..."
-              value={replaceQuery}
-              onChange={(e) => setReplaceQuery(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') {
-                  e.preventDefault();
-                  handleReplaceAll();
-                }
-              }}
-              className="px-2 py-1 bg-neutral-950 border border-neutral-700 rounded text-xs text-neutral-200 placeholder-neutral-500 focus:outline-none focus:border-orange-500 w-32 font-mono"
-            />
-          </div>
+          {!readOnly && (
+            <>
+              <div className="flex items-center gap-1">
+                <ArrowRight className="w-3 h-3 text-neutral-500 shrink-0" />
+                <input
+                  type="text"
+                  placeholder="替换为..."
+                  value={replaceQuery}
+                  onChange={(e) => setReplaceQuery(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      handleReplaceAll();
+                    }
+                  }}
+                  className="px-2 py-1 bg-neutral-950 border border-neutral-700 rounded text-xs text-neutral-200 placeholder-neutral-500 focus:outline-none focus:border-orange-500 w-32 font-mono"
+                />
+              </div>
 
-          <button
-            type="button"
-            onClick={handleReplaceAll}
-            disabled={!searchQuery || matches.length === 0}
-            className="px-2.5 py-1 bg-orange-600 hover:bg-orange-500 disabled:opacity-40 text-white rounded text-xs transition-colors font-medium cursor-pointer"
-          >
-            全部替换
-          </button>
+              <button
+                type="button"
+                onClick={handleReplaceAll}
+                disabled={!searchQuery || matches.length === 0}
+                className="px-2.5 py-1 bg-orange-600 hover:bg-orange-500 disabled:opacity-40 text-white rounded text-xs transition-colors font-medium cursor-pointer"
+              >
+                全部替换
+              </button>
+            </>
+          )}
 
           <button
             type="button"
@@ -674,7 +704,9 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
             <textarea
               ref={textareaRef}
               value={file.content}
+              readOnly={readOnly}
               onChange={(e) => {
+                if (readOnly) return;
                 onChangeContent(e.target.value);
                 updateCursorPos();
               }}

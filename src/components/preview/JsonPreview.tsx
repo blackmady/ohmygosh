@@ -6,12 +6,16 @@ import { useFloatingFullscreen } from '../../utils/useFloatingFullscreen';
 interface JsonPreviewProps {
   currentFile: FileItem;
   isFullscreen?: boolean;
+  isPureFullscreen?: boolean;
+  allowEscExit?: boolean;
   onExitFullscreen?: () => void;
 }
 
 export const JsonPreview: React.FC<JsonPreviewProps> = ({
   currentFile,
   isFullscreen = false,
+  isPureFullscreen = false,
+  allowEscExit = true,
   onExitFullscreen = () => {},
 }) => {
   const [copied, setCopied] = useState(false);
@@ -25,7 +29,10 @@ export const JsonPreview: React.FC<JsonPreviewProps> = ({
     handleTopTriggerLeave,
     handleBarMouseEnter,
     handleBarMouseLeave,
-  } = useFloatingFullscreen(isFullscreen, onExitFullscreen);
+  } = useFloatingFullscreen(isFullscreen, onExitFullscreen, {
+    pureMode: isPureFullscreen,
+    allowEscExit,
+  });
 
   // Parse JSON
   const { parsedData, error } = useMemo(() => {
@@ -122,8 +129,9 @@ export const JsonPreview: React.FC<JsonPreviewProps> = ({
 
   return (
     <div className="flex flex-col h-full w-full bg-neutral-950 text-neutral-200 relative overflow-hidden">
-      {/* Fullscreen Floating Toolbar System */}
+      {/* Fullscreen Floating Toolbar System (omitted in pure mode) */}
       {isFullscreen ? (
+        isPureFullscreen ? null : (
         <>
           <div
             onMouseEnter={handleTopTriggerEnter}
@@ -161,6 +169,7 @@ export const JsonPreview: React.FC<JsonPreviewProps> = ({
             </div>
           </div>
         </>
+        )
       ) : (
         <div className="flex items-center justify-between px-3 py-1.5 bg-neutral-900 border-b border-neutral-800 text-xs">
           {toolbarControls}

@@ -10,12 +10,18 @@ import { useFloatingFullscreen } from '../../utils/useFloatingFullscreen';
 interface CodeHighlighterPreviewProps {
   currentFile: FileItem;
   isFullscreen?: boolean;
+  isPureFullscreen?: boolean;
+  allowEscExit?: boolean;
+  showFooter?: boolean;
   onExitFullscreen?: () => void;
 }
 
 export const CodeHighlighterPreview: React.FC<CodeHighlighterPreviewProps> = ({
   currentFile,
   isFullscreen = false,
+  isPureFullscreen = false,
+  allowEscExit = true,
+  showFooter = true,
   onExitFullscreen = () => {},
 }) => {
   const [copied, setCopied] = useState(false);
@@ -27,7 +33,10 @@ export const CodeHighlighterPreview: React.FC<CodeHighlighterPreviewProps> = ({
     handleTopTriggerLeave,
     handleBarMouseEnter,
     handleBarMouseLeave,
-  } = useFloatingFullscreen(isFullscreen, onExitFullscreen);
+  } = useFloatingFullscreen(isFullscreen, onExitFullscreen, {
+    pureMode: isPureFullscreen,
+    allowEscExit,
+  });
 
   const highlightedCode = useMemo(() => {
     try {
@@ -78,8 +87,9 @@ export const CodeHighlighterPreview: React.FC<CodeHighlighterPreviewProps> = ({
 
   return (
     <div className="flex flex-col h-full w-full bg-neutral-950 text-neutral-200 relative overflow-hidden">
-      {/* Fullscreen Floating Toolbar System */}
+      {/* Fullscreen Floating Toolbar System (omitted in pure mode) */}
       {isFullscreen ? (
+        isPureFullscreen ? null : (
         <>
           <div
             onMouseEnter={handleTopTriggerEnter}
@@ -116,6 +126,7 @@ export const CodeHighlighterPreview: React.FC<CodeHighlighterPreviewProps> = ({
             {toolbarControls}
           </div>
         </>
+        )
       ) : (
         <div className="flex items-center justify-between px-3 py-1.5 bg-neutral-900 border-b border-neutral-800 text-xs">
           <div className="flex items-center gap-2">
@@ -149,13 +160,15 @@ export const CodeHighlighterPreview: React.FC<CodeHighlighterPreviewProps> = ({
       </div>
 
       {/* Info footer */}
-      <div className="px-3 py-1 bg-neutral-900 border-t border-neutral-800 text-[11px] text-neutral-400 flex items-center gap-3 font-mono tabular-nums">
-        <span>{lines.length} 行代码</span>
-        <span aria-hidden="true" className="text-neutral-700">·</span>
-        <span>{(currentFile.size / 1024).toFixed(1)} KB</span>
-        <span aria-hidden="true" className="text-neutral-700">·</span>
-        <span>语法高亮模式</span>
-      </div>
+      {showFooter && (
+        <div className="px-3 py-1 bg-neutral-900 border-t border-neutral-800 text-[11px] text-neutral-400 flex items-center gap-3 font-mono tabular-nums">
+          <span>{lines.length} 行代码</span>
+          <span aria-hidden="true" className="text-neutral-700">·</span>
+          <span>{(currentFile.size / 1024).toFixed(1)} KB</span>
+          <span aria-hidden="true" className="text-neutral-700">·</span>
+          <span>语法高亮模式</span>
+        </div>
+      )}
     </div>
   );
 };

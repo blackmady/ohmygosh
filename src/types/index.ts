@@ -42,7 +42,26 @@ export interface SharePayload {
 }
 
 export type ViewMode = 'split' | 'code' | 'preview';
+export type FullscreenMode = 'none' | 'standard' | 'pure';
 export type DeviceViewport = 'desktop' | 'tablet' | 'mobile';
+
+export interface UrlViewConfig {
+  viewMode: ViewMode;
+  fullscreenMode: FullscreenMode;
+  showHeader: boolean;
+  showSidebar: boolean;
+  showBanner: boolean;
+  device: DeviceViewport;
+  file?: string;
+  theme?: 'dark' | 'light';
+  tab?: 'preview' | 'console';
+  showToc?: boolean;
+  wordWrap?: boolean;
+  readOnly: boolean;
+  allowEscExit: boolean;
+  showFooter: boolean;
+  hasCustomViewParams: boolean;
+}
 
 export interface ConsoleMessage {
   id: string;

@@ -19,19 +19,41 @@ import { useFloatingFullscreen } from '../../utils/useFloatingFullscreen';
 interface MarkdownPreviewProps {
   currentFile: FileItem;
   isFullscreen?: boolean;
+  isPureFullscreen?: boolean;
+  allowEscExit?: boolean;
+  initialTheme?: 'dark' | 'light';
+  initialShowToc?: boolean;
   onExitFullscreen?: () => void;
 }
 
 export const MarkdownPreview: React.FC<MarkdownPreviewProps> = ({
   currentFile,
   isFullscreen = false,
+  isPureFullscreen = false,
+  allowEscExit = true,
+  initialTheme,
+  initialShowToc,
   onExitFullscreen = () => {},
 }) => {
   const [copiedRaw, setCopiedRaw] = useState(false);
-  const [showToc, setShowToc] = useState(true);
-  const [theme, setTheme] = useState<'dark' | 'light'>('dark');
+  const [showToc, setShowToc] = useState(initialShowToc ?? !isPureFullscreen);
+  const [theme, setTheme] = useState<'dark' | 'light'>(initialTheme || 'dark');
   const [activeHeadingId, setActiveHeadingId] = useState<string>('');
   const contentContainerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (initialTheme) {
+      setTheme(initialTheme);
+    }
+  }, [initialTheme]);
+
+  useEffect(() => {
+    if (initialShowToc !== undefined) {
+      setShowToc(initialShowToc);
+    } else if (isPureFullscreen) {
+      setShowToc(false);
+    }
+  }, [initialShowToc, isPureFullscreen]);
 
   const {
     showFloatingBar,
@@ -40,7 +62,10 @@ export const MarkdownPreview: React.FC<MarkdownPreviewProps> = ({
     handleTopTriggerLeave,
     handleBarMouseEnter,
     handleBarMouseLeave,
-  } = useFloatingFullscreen(isFullscreen, onExitFullscreen);
+  } = useFloatingFullscreen(isFullscreen, onExitFullscreen, {
+    pureMode: isPureFullscreen,
+    allowEscExit,
+  });
 
   // Compute stats
   const stats = useMemo(() => {
@@ -300,8 +325,9 @@ export const MarkdownPreview: React.FC<MarkdownPreviewProps> = ({
         isLight ? 'bg-neutral-50 text-neutral-900' : 'bg-neutral-950 text-neutral-200'
       }`}
     >
-      {/* Fullscreen Floating Toolbar System */}
+      {/* Fullscreen Floating Toolbar System (omitted in pure mode) */}
       {isFullscreen ? (
+        isPureFullscreen ? null : (
         <>
           <div
             onMouseEnter={handleTopTriggerEnter}
@@ -345,6 +371,7 @@ export const MarkdownPreview: React.FC<MarkdownPreviewProps> = ({
             {toolbarControls}
           </div>
         </>
+        )
       ) : (
         <div
           className={`flex items-center justify-between px-4 py-2 border-b text-xs select-none ${
