@@ -349,7 +349,7 @@ export const HtmlPreview: React.FC<HtmlPreviewProps> = ({
             key={key}
             title="Code Preview Sandbox"
             srcDoc={bundledHtml}
-            sandbox="allow-scripts allow-modals allow-forms allow-same-origin"
+            sandbox="allow-scripts allow-modals allow-forms allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-downloads"
             className="w-full h-full border-0 bg-white"
           />
         ) : (
