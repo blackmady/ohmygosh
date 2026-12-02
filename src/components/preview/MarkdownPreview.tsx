@@ -15,6 +15,7 @@ import {
   Minimize2,
 } from 'lucide-react';
 import { useFloatingFullscreen } from '../../utils/useFloatingFullscreen';
+import { getDocumentAnchorFromHash, isCloudPasteHash } from '../../utils/urlParams';
 
 interface MarkdownPreviewProps {
   currentFile: FileItem;
@@ -160,7 +161,23 @@ export const MarkdownPreview: React.FC<MarkdownPreviewProps> = ({
       };
 
       renderer.link = ({ href, text, title }) => {
-        const isExternal = href.startsWith('http');
+        let isExternal = href.startsWith('http');
+        if (isExternal && typeof window !== 'undefined') {
+          try {
+            const parsedUrl = new URL(href);
+            const isSamePageAnchor =
+              parsedUrl.origin === window.location.origin &&
+              parsedUrl.pathname === window.location.pathname &&
+              !parsedUrl.search &&
+              Boolean(parsedUrl.hash) &&
+              !isCloudPasteHash(parsedUrl.hash);
+            if (isSamePageAnchor) {
+              isExternal = false;
+            }
+          } catch {
+            // keep default
+          }
+        }
         const target = isExternal ? 'target="_blank" rel="noopener noreferrer"' : '';
         return `<a href="${href}" ${target} title="${title || ''}" class="text-orange-400 hover:text-orange-300 underline underline-offset-2 transition-colors font-medium">${text}</a>`;
       };
@@ -245,11 +262,98 @@ export const MarkdownPreview: React.FC<MarkdownPreviewProps> = ({
     setTimeout(() => setCopiedRaw(false), 2000);
   };
 
-  const scrollToHeading = (id: string) => {
+  const findElementByAnchorId = (id: string): HTMLElement | null => {
+    if (!id) return null;
+    const container = contentContainerRef.current;
+    if (container) {
+      const candidates = container.querySelectorAll<HTMLElement>('[id]');
+      for (const el of Array.from(candidates)) {
+        if (el.id === id) return el;
+      }
+      const lower = id.toLowerCase();
+      for (const el of Array.from(candidates)) {
+        if (el.id.toLowerCase() === lower) return el;
+      }
+    }
+    return document.getElementById(id);
+  };
+
+  const scrollToHeading = (id: string, updateUrlHash = true) => {
     setActiveHeadingId(id);
-    const el = document.getElementById(id);
+    const el = findElementByAnchorId(id);
     if (el) {
       el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+    if (updateUrlHash && typeof window !== 'undefined' && id) {
+      try {
+        const nextUrl = `${window.location.pathname}${window.location.search}#${encodeURIComponent(id)}`;
+        window.history.replaceState(null, '', nextUrl);
+      } catch {
+        // ignore history error
+      }
+    }
+  };
+
+  // Auto-scroll to document anchor if URL opened with ?id=...&view=...#section-anchor
+  useEffect(() => {
+    const anchorId = getDocumentAnchorFromHash();
+    if (!anchorId) return;
+    const timer = window.setTimeout(() => {
+      const el = findElementByAnchorId(anchorId);
+      if (el) {
+        setActiveHeadingId(el.id);
+        el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    }, 80);
+    return () => clearTimeout(timer);
+  }, [html]);
+
+  // Intercept in-page #anchor and same-origin pure-anchor URLs (e.g. https://domain/#section)
+  // so view & id query parameters are always preserved without resetting to default view
+  const handleContentClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    const target = e.target as HTMLElement | null;
+    const anchor = target?.closest('a');
+    if (!anchor) return;
+
+    const rawHref = (anchor.getAttribute('href') || '').trim();
+    if (!rawHref) return;
+
+    // 1. Relative anchor link: #deepseek-v4-1-flash-uncensored
+    if (rawHref.startsWith('#')) {
+      e.preventDefault();
+      let anchorId = rawHref.slice(1);
+      try {
+        anchorId = decodeURIComponent(anchorId);
+      } catch {
+        // keep raw
+      }
+      if (anchorId) {
+        scrollToHeading(anchorId, true);
+      }
+      return;
+    }
+
+    // 2. Same-origin anchor link without app params: https://omg.pgit.top/#deepseek-v4-1-flash-uncensored
+    try {
+      const parsed = new URL(anchor.href);
+      const isSameOriginPath =
+        parsed.origin === window.location.origin &&
+        (parsed.pathname === window.location.pathname || parsed.pathname === '/');
+
+      if (isSameOriginPath && !parsed.search && parsed.hash && !isCloudPasteHash(parsed.hash)) {
+        e.preventDefault();
+        let anchorId = parsed.hash.slice(1);
+        try {
+          anchorId = decodeURIComponent(anchorId);
+        } catch {
+          // keep raw
+        }
+        if (anchorId) {
+          scrollToHeading(anchorId, true);
+        }
+      }
+    } catch {
+      // allow default navigation for non-standard hrefs
     }
   };
 
@@ -445,6 +549,7 @@ export const MarkdownPreview: React.FC<MarkdownPreviewProps> = ({
         {/* Beautiful Markdown Body Container */}
         <div
           ref={contentContainerRef}
+          onClick={handleContentClick}
           className="flex-1 overflow-y-auto px-6 py-8 md:px-12 md:py-10 w-full h-full select-text"
         >
           <div

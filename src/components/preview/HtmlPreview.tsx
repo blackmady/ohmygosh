@@ -109,6 +109,45 @@ export const HtmlPreview: React.FC<HtmlPreviewProps> = ({
     window.onerror = function(msg, url, line) {
       sendLog('error', ['Uncaught error:', msg, 'at line ' + line]);
     };
+
+    // Safely handle in-page #anchor links and same-origin anchor links inside preview iframe
+    document.addEventListener('click', function(e) {
+      try {
+        var anchor = e.target && e.target.closest ? e.target.closest('a') : null;
+        if (!anchor) return;
+        var rawHref = (anchor.getAttribute('href') || '').trim();
+        if (!rawHref) return;
+
+        var targetId = null;
+        if (rawHref.charAt(0) === '#') {
+          targetId = rawHref.slice(1);
+        } else if (rawHref.indexOf('#') !== -1) {
+          var parentOrigin = '';
+          try { parentOrigin = window.parent.location.origin; } catch(err) {}
+          var parsed = new URL(anchor.href, parentOrigin || window.location.href);
+          if (parentOrigin && parsed.origin === parentOrigin && !parsed.search && parsed.hash) {
+            var hashBody = parsed.hash.slice(1);
+            if (hashBody && hashBody.indexOf('=') === -1 && hashBody.indexOf('cp_') !== 0) {
+              targetId = hashBody;
+            }
+          }
+        }
+
+        if (targetId !== null) {
+          var decoded = targetId;
+          try { decoded = decodeURIComponent(targetId); } catch(err) {}
+          var targetEl = decoded ? (document.getElementById(decoded) || document.getElementsByName(decoded)[0]) : null;
+          if (targetEl || rawHref.charAt(0) === '#' || (parentOrigin && parsed && parsed.origin === parentOrigin)) {
+            e.preventDefault();
+            if (targetEl) {
+              targetEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            } else if (!decoded) {
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }
+          }
+        }
+      } catch(err) {}
+    }, true);
   })();
 </script>
 `;

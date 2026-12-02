@@ -65,8 +65,7 @@ export const Navbar: React.FC<NavbarProps> = ({
           href="/"
           onClick={(e) => {
             e.preventDefault();
-            window.location.hash = '';
-            window.location.reload();
+            window.location.href = window.location.pathname;
           }}
           className="text-base font-bold tracking-tight text-white flex items-center gap-2 whitespace-nowrap shrink-0 hover:opacity-90 transition-opacity"
         >

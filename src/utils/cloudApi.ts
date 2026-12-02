@@ -124,7 +124,7 @@ export async function saveSnippetToCloud(
       const cleanPath = window.location.pathname.endsWith('/')
         ? window.location.pathname
         : `${window.location.pathname}/`;
-      const shortUrl = `${window.location.origin}${cleanPath}#id=${data.id}`;
+      const shortUrl = `${window.location.origin}${cleanPath}?id=${data.id}`;
 
       const result: CloudSaveResult = {
         success: true,
@@ -229,14 +229,21 @@ export async function loadSnippetFromCloud(id: string): Promise<{
 }
 
 /**
- * Checks if current URL has a snippet ID (#id=... or ?id=... or #cp_...)
+ * Checks if current URL has a snippet ID (?id=... or legacy #id=... / #cp_...)
  */
 export function getUrlSnippetId(): string | null {
   if (typeof window === 'undefined') return null;
 
+  // 1. Primary: Check search query ?id=... or ?s=...
+  const params = new URLSearchParams(window.location.search);
+  const searchId = params.get('id') || params.get('s');
+  if (searchId) {
+    return searchId.split('&')[0].trim();
+  }
+
   const hash = window.location.hash || '';
 
-  // 1. Check #id=cp_xxx
+  // 2. Legacy compatibility: Check #id=cp_xxx
   if (hash.includes('#id=') || hash.includes('&id=')) {
     const match = hash.match(/[#&]id=([a-zA-Z0-9_\-]+)/);
     if (match && match[1]) {
@@ -244,17 +251,10 @@ export function getUrlSnippetId(): string | null {
     }
   }
 
-  // 2. Check direct short hash #cp_xxx
+  // 3. Legacy compatibility: Check direct short hash #cp_xxx
   if (hash.startsWith('#cp_')) {
     const match = hash.slice(1).split('&')[0];
     if (match) return match;
-  }
-
-  // 3. Check search query ?id=... or ?s=...
-  const params = new URLSearchParams(window.location.search);
-  const searchId = params.get('id') || params.get('s');
-  if (searchId) {
-    return searchId.split('&')[0];
   }
 
   return null;

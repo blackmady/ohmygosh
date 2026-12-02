@@ -395,7 +395,7 @@ export const ShareModal: React.FC<ShareModalProps> = ({
                 {showParamDocs && (
                   <div className="pt-2 border-t border-neutral-800 text-[11px] text-neutral-400 space-y-1 font-mono select-text">
                     <div className="text-neutral-300 font-sans font-medium mb-1">
-                      支持在 <code className="text-orange-400">?参数</code> 或 <code className="text-orange-400">#id=xxx&amp;参数</code> 中自由组合：
+                      推荐使用 <code className="text-orange-400">?id=xxx&amp;参数</code>（与页面 <code className="text-orange-400">#锚点</code> 完全隔离不冲突，同时兼容旧版 <code className="text-orange-400">#id=xxx</code>）：
                     </div>
                     <div><span className="text-orange-400">view</span> = split | code | preview | fullscreen | pure</div>
                     <div><span className="text-orange-400">controls</span> = 0 (关闭全屏顶部悬浮条，等价纯展示)</div>

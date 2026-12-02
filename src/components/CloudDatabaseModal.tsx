@@ -15,6 +15,7 @@ import {
   CloudDatabaseStatus,
   CloudSnippetListItem,
 } from '../utils/cloudApi';
+import { updateQueryParams } from '../utils/urlParams';
 import {
   X,
   Database,
@@ -106,7 +107,7 @@ export const CloudDatabaseModal: React.FC<CloudDatabaseModalProps> = ({
     const data = await loadSnippetFromCloud(id);
     if (data && data.files.length > 0) {
       onRestoreSnapshot(data.files, data.activePath, data.title, id);
-      window.location.hash = `#id=${id}`;
+      updateQueryParams({ id }, { clearHash: true });
       onClose();
     } else {
       alert(`无法载入项目 ${id}，可能尚未存入数据库`);
@@ -223,7 +224,7 @@ export const CloudDatabaseModal: React.FC<CloudDatabaseModalProps> = ({
               {remoteSnippets.length > 0 ? (
                 <div className="space-y-2">
                   {remoteSnippets.map((item) => {
-                    const shortUrl = `${window.location.origin}/#id=${item.id}`;
+                    const shortUrl = `${window.location.origin}/?id=${item.id}`;
                     return (
                       <div
                         key={item.id}

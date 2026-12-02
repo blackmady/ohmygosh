@@ -1,5 +1,48 @@
 import { DeviceViewport, FullscreenMode, UrlViewConfig, ViewMode } from '../types';
 
+const CLOUDPASTE_PARAM_KEYS = new Set([
+  'id',
+  's',
+  'data',
+  'd',
+  'view',
+  'mode',
+  'layout',
+  'fullscreen',
+  'fs',
+  'controls',
+  'toolbar',
+  'bar',
+  'ui',
+  'header',
+  'nav',
+  'navbar',
+  'sidebar',
+  'tree',
+  'files',
+  'banner',
+  'device',
+  'viewport',
+  'vp',
+  'file',
+  'path',
+  'active',
+  'theme',
+  'tab',
+  'toc',
+  'outline',
+  'wrap',
+  'wordwrap',
+  'readonly',
+  'ro',
+  'esc',
+  'exit',
+  'lock',
+  'locked',
+  'footer',
+  'status',
+]);
+
 function parseBoolParam(val: string | null): boolean | undefined {
   if (val === null) return undefined;
   const normalized = val.trim().toLowerCase();
@@ -9,9 +52,137 @@ function parseBoolParam(val: string | null): boolean | undefined {
 }
 
 /**
- * Extracts merged URLSearchParams from both window.location.search (?a=1)
- * and window.location.hash (#id=cp_xxx&view=pure).
- * Hash params take precedence over query params if both exist.
+ * Determines whether a URL hash string carries CloudPaste app/view parameters
+ * (e.g. `#id=cp_xxx&view=pure`, `#cp_xxx`, `#data=...`, `#view=fullscreen`)
+ * vs. a regular in-page document anchor (e.g. `#deepseek-v4-1-flash-uncensored`).
+ */
+export function isCloudPasteHash(hashStr?: string): boolean {
+  const raw = (hashStr ?? (typeof window !== 'undefined' ? window.location.hash : '')).trim();
+  if (!raw || raw === '#') return false;
+  const body = raw.startsWith('#') ? raw.slice(1) : raw;
+  if (!body) return false;
+
+  // Legacy direct snippet ID hash like #cp_xxxx or #cp_xxxx&view=pure
+  if (body.startsWith('cp_')) return true;
+
+  // Document anchors don't contain '=' key-value pairs
+  if (!body.includes('=')) return false;
+
+  const hp = new URLSearchParams(body);
+  for (const [key] of hp.entries()) {
+    if (CLOUDPASTE_PARAM_KEYS.has(key.toLowerCase())) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Extracts pure document anchor ID if the current hash is an in-page anchor (not CloudPaste params)
+ */
+export function getDocumentAnchorFromHash(hashStr?: string): string | null {
+  const raw = (hashStr ?? (typeof window !== 'undefined' ? window.location.hash : '')).trim();
+  if (!raw || raw === '#' || isCloudPasteHash(raw)) return null;
+  const body = raw.startsWith('#') ? raw.slice(1) : raw;
+  if (!body) return null;
+  try {
+    return decodeURIComponent(body);
+  } catch {
+    return body;
+  }
+}
+
+/**
+ * Promotes legacy CloudPaste parameters from `#hash` (e.g. `#id=cp_xxx&view=pure`)
+ * into `?query` (`?id=cp_xxx&view=pure`) via history.replaceState so `#hash` remains
+ * completely free for in-page document anchors like `#deepseek-v4-1-flash-uncensored`.
+ * Skips promoting huge legacy `#data=` / `#d=` base64 payloads to avoid query-length limits.
+ */
+export function normalizeLegacyHashToQuery(): boolean {
+  if (typeof window === 'undefined') return false;
+  const rawHash = window.location.hash || '';
+  if (!isCloudPasteHash(rawHash)) return false;
+
+  const body = rawHash.slice(1);
+  // Keep huge compressed legacy #data= / #d= in hash
+  if (/(^|&)(data|d)=/i.test(body)) return false;
+
+  const queryParams = new URLSearchParams(window.location.search);
+  const hashParams = new URLSearchParams(body);
+  const preservedNonAppTokens: string[] = [];
+
+  if (body.startsWith('cp_')) {
+    const firstToken = body.split('&')[0];
+    if (firstToken && !queryParams.has('id')) {
+      queryParams.set('id', firstToken);
+    }
+  }
+
+  hashParams.forEach((value, key) => {
+    const lowerKey = key.toLowerCase();
+    if (key.startsWith('cp_') && value === '') {
+      if (!queryParams.has('id')) {
+        queryParams.set('id', key);
+      }
+      return;
+    }
+    if (CLOUDPASTE_PARAM_KEYS.has(lowerKey)) {
+      queryParams.set(lowerKey, value);
+    } else if (value === '') {
+      preservedNonAppTokens.push(key);
+    }
+  });
+
+  const nextSearch = queryParams.toString();
+  const nextHash = preservedNonAppTokens.length > 0 ? `#${preservedNonAppTokens[0]}` : '';
+  const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}${nextHash}`;
+
+  try {
+    window.history.replaceState(null, '', nextUrl);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Updates query parameters via history.replaceState while preserving existing
+ * query parameters (like `view`, `device`, `sidebar`) and any document `#anchor`.
+ */
+export function updateQueryParams(
+  updates: Record<string, string | null | undefined>,
+  options: { clearHash?: boolean } = {}
+): void {
+  if (typeof window === 'undefined') return;
+  const params = new URLSearchParams(window.location.search);
+
+  Object.entries(updates).forEach(([key, value]) => {
+    if (value === null || value === undefined || value === '') {
+      params.delete(key);
+    } else {
+      params.set(key, value);
+    }
+  });
+
+  const nextSearch = params.toString();
+  const currentHash = options.clearHash
+    ? ''
+    : isCloudPasteHash(window.location.hash)
+    ? ''
+    : window.location.hash;
+  const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}${currentHash}`;
+
+  try {
+    window.history.replaceState(null, '', nextUrl);
+  } catch {
+    // ignore history errors in restricted sandboxes
+  }
+}
+
+/**
+ * Extracts merged URLSearchParams from window.location.search (?a=1)
+ * and legacy CloudPaste hashes (#id=cp_xxx&view=pure).
+ * Pure document anchors like #deepseek-v4-1-flash-uncensored are NEVER treated as app params.
  */
 export function getCombinedUrlParams(customUrl?: string): URLSearchParams {
   const merged = new URLSearchParams();
@@ -33,7 +204,7 @@ export function getCombinedUrlParams(customUrl?: string): URLSearchParams {
     hashStr = window.location.hash || '';
   }
 
-  // 1. Parse search query params
+  // 1. Parse search query params (primary source of truth)
   if (searchStr) {
     const sp = new URLSearchParams(searchStr);
     sp.forEach((value, key) => {
@@ -41,14 +212,16 @@ export function getCombinedUrlParams(customUrl?: string): URLSearchParams {
     });
   }
 
-  // 2. Parse hash params (supports #id=xxx&view=pure, #view=fullscreen, #cp_xxx&view=code)
-  if (hashStr && hashStr.length > 1) {
+  // 2. Parse hash params ONLY if the hash contains CloudPaste state params
+  if (hashStr && hashStr.length > 1 && isCloudPasteHash(hashStr)) {
     const rawHash = hashStr.slice(1);
     const hp = new URLSearchParams(rawHash);
     hp.forEach((value, key) => {
-      // Ignore bare snippet ID token like #cp_xxxx where value is empty
       if (key.startsWith('cp_') && value === '') return;
-      merged.set(key.toLowerCase(), value);
+      const lower = key.toLowerCase();
+      if (CLOUDPASTE_PARAM_KEYS.has(lower) && !merged.has(lower)) {
+        merged.set(lower, value);
+      }
     });
   }
 
@@ -213,7 +386,9 @@ export interface ShareUrlParamOptions {
 }
 
 /**
- * Builds a permanent share URL with optional view/display parameters cleanly appended to hash
+ * Builds a permanent share URL with all view/display parameters placed in the `?query`
+ * string (e.g. `https://domain/?id=cp_xxx&view=pure`), keeping `#hash` 100% free
+ * for document anchors like `#deepseek-v4-1-flash-uncensored`.
  */
 export function buildShareUrlWithParams(
   baseUrl: string,
@@ -221,36 +396,46 @@ export function buildShareUrlWithParams(
 ): string {
   if (!baseUrl) return '';
 
-  const extraParams: string[] = [];
+  try {
+    const url = new URL(baseUrl, typeof window !== 'undefined' ? window.location.origin : 'https://localhost');
 
-  if (options.view && options.view !== 'split') {
-    extraParams.push(`view=${encodeURIComponent(options.view)}`);
-  }
-
-  const isFullscreenView = options.view === 'fullscreen' || options.view === 'pure';
-
-  if (!isFullscreenView) {
-    if (options.hideHeader) extraParams.push('header=0');
-    if (options.hideSidebar) extraParams.push('sidebar=0');
-    if (options.readOnly && (options.view === 'code' || options.view === 'split')) {
-      extraParams.push('readonly=1');
+    // If baseUrl had legacy `#id=...`, promote it into query string
+    if (url.hash && isCloudPasteHash(url.hash)) {
+      const hp = new URLSearchParams(url.hash.slice(1));
+      hp.forEach((v, k) => {
+        if (CLOUDPASTE_PARAM_KEYS.has(k.toLowerCase())) {
+          url.searchParams.set(k.toLowerCase(), v);
+        }
+      });
+      url.hash = '';
     }
-  } else {
-    if (options.view === 'pure' && options.disableEsc) {
-      extraParams.push('esc=0');
+
+    if (options.view && options.view !== 'split') {
+      url.searchParams.set('view', options.view);
     }
+
+    const isFullscreenView = options.view === 'fullscreen' || options.view === 'pure';
+
+    if (!isFullscreenView) {
+      if (options.hideHeader) url.searchParams.set('header', '0');
+      if (options.hideSidebar) url.searchParams.set('sidebar', '0');
+      if (options.readOnly && (options.view === 'code' || options.view === 'split')) {
+        url.searchParams.set('readonly', '1');
+      }
+    } else if (options.view === 'pure' && options.disableEsc) {
+      url.searchParams.set('esc', '0');
+    }
+
+    if (options.device && options.device !== 'desktop' && options.view !== 'code') {
+      url.searchParams.set('device', options.device);
+    }
+
+    if (options.file && options.file.trim()) {
+      url.searchParams.set('file', options.file.trim());
+    }
+
+    return url.toString();
+  } catch {
+    return baseUrl;
   }
-
-  if (options.device && options.device !== 'desktop' && options.view !== 'code') {
-    extraParams.push(`device=${encodeURIComponent(options.device)}`);
-  }
-
-  if (options.file && options.file.trim()) {
-    extraParams.push(`file=${encodeURIComponent(options.file.trim())}`);
-  }
-
-  if (extraParams.length === 0) return baseUrl;
-
-  const separator = baseUrl.includes('#') ? '&' : '#';
-  return `${baseUrl}${separator}${extraParams.join('&')}`;
 }

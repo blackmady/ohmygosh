@@ -9,7 +9,13 @@ import { SAMPLE_PRESETS } from './utils/samples';
 import { detectLanguage } from './utils/language';
 import { decodeSharePayload } from './utils/compression';
 import { exportFilesAsZip, extractZipToFiles } from './utils/zip';
-import { parseUrlViewConfig } from './utils/urlParams';
+import {
+  getDocumentAnchorFromHash,
+  isCloudPasteHash,
+  normalizeLegacyHashToQuery,
+  parseUrlViewConfig,
+  updateQueryParams,
+} from './utils/urlParams';
 import {
   saveWorkspaceToLocal,
   loadWorkspaceFromLocal,
@@ -115,7 +121,11 @@ function getInitialWorkspace(preferredFile?: string): {
 }
 
 export default function App() {
-  const initialUrlConfig = useMemo(() => parseUrlViewConfig(), []);
+  const initialUrlConfig = useMemo(() => {
+    // Promote legacy #id=xxx&view=pure into ?id=xxx&view=pure so #hash stays free for page anchors
+    normalizeLegacyHashToQuery();
+    return parseUrlViewConfig();
+  }, []);
   const initialWorkspace = useMemo(
     () => getInitialWorkspace(initialUrlConfig.file),
     [initialUrlConfig.file]
@@ -264,19 +274,47 @@ export default function App() {
       loadFromUrl(true);
     }
 
-    const handleUrlChange = () => {
+    const handleHashChange = () => {
       if (skipNextHashChangeRef.current) {
         skipNextHashChangeRef.current = false;
         return;
       }
+
+      const currentHash = window.location.hash || '';
+      // If the hash is a pure document anchor (e.g. #deepseek-v4-1-flash-uncensored),
+      // NEVER reset viewMode / fullscreenMode / query params! Just scroll smoothly if element exists.
+      if (!isCloudPasteHash(currentHash)) {
+        const anchorId = getDocumentAnchorFromHash(currentHash);
+        if (anchorId) {
+          const targetEl = document.getElementById(anchorId);
+          if (targetEl) {
+            targetEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          }
+        }
+        return;
+      }
+
+      // Hash contains CloudPaste state params: normalize to ?query and load
+      normalizeLegacyHashToQuery();
       loadFromUrl(false);
     };
 
-    window.addEventListener('hashchange', handleUrlChange);
-    window.addEventListener('popstate', handleUrlChange);
+    const handlePopState = () => {
+      if (skipNextHashChangeRef.current) {
+        skipNextHashChangeRef.current = false;
+        return;
+      }
+      if (isCloudPasteHash(window.location.hash)) {
+        normalizeLegacyHashToQuery();
+      }
+      loadFromUrl(false);
+    };
+
+    window.addEventListener('hashchange', handleHashChange);
+    window.addEventListener('popstate', handlePopState);
     return () => {
-      window.removeEventListener('hashchange', handleUrlChange);
-      window.removeEventListener('popstate', handleUrlChange);
+      window.removeEventListener('hashchange', handleHashChange);
+      window.removeEventListener('popstate', handlePopState);
     };
   }, [loadFromUrl]);
 
@@ -323,8 +361,7 @@ export default function App() {
         lastLoadedSnippetIdRef.current = res.id;
         setCurrentProjectId(res.id);
         setProjectTitle(name);
-        skipNextHashChangeRef.current = true;
-        window.location.hash = `#id=${res.id}`;
+        updateQueryParams({ id: res.id });
         showNotification(
           targetId
             ? `✓ 项目「${name}」已更新 (ID: ${res.id}) · 单一最新版本已同步`
@@ -442,7 +479,7 @@ export default function App() {
     setSharedInfo(null);
     setCurrentProjectId(null);
     setProjectTitle('新代码工程');
-    window.location.hash = '';
+    updateQueryParams({ id: null, s: null }, { clearHash: true });
     clearLocalWorkspaceCache();
     const emptyFile: FileItem = {
       id: `file_${Date.now()}`,
@@ -616,7 +653,7 @@ export default function App() {
 
           <button
             onClick={() => {
-              window.location.hash = '';
+              updateQueryParams({ id: null, s: null }, { clearHash: true });
               setSharedInfo(null);
             }}
             className="text-xs text-orange-300 hover:text-white underline"
@@ -731,8 +768,7 @@ export default function App() {
             lastLoadedSnippetIdRef.current = id;
             setCurrentProjectId(id);
             setProjectTitle(title);
-            skipNextHashChangeRef.current = true;
-            window.location.hash = `#id=${id}`;
+            updateQueryParams({ id });
           }}
         />
       )}
